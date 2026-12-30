@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="ru">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="robots" content="noindex, nofollow">
+  <title>Просмотр сайта</title>
+  <link rel="icon" href="data:,">
+  <style>
+    * { box-sizing: border-box; }
+    body { margin: 0; min-height: 100vh; min-height: 100dvh; display: grid; place-items: center; padding: 1rem; background: #eff1f1; color: #171820; font: 1rem/1.5 system-ui, -apple-system, "Segoe UI", Arial, sans-serif; }
+    form { display: grid; gap: 1rem; width: min(100%, 24rem); padding: 1.75rem; border-radius: 1.25rem; background: #fff; }
+    h1 { margin: 0; font-size: 1.6rem; line-height: 1.15; letter-spacing: -.03em; }
+    label { display: grid; gap: .4rem; font-weight: 600; }
+    input { width: 100%; min-height: 3.2rem; padding: .7rem 1rem; border: 1px solid #737a88; border-radius: .85rem; font: inherit; }
+    button { min-height: 3.25rem; border: 0; border-radius: 999px; background: #364e60; color: #fff; font: inherit; font-weight: 650; cursor: pointer; }
+    button:hover { background: #263b56; }
+    button:disabled { opacity: .62; cursor: default; }
+    input:focus-visible, button:focus-visible { outline: 2px solid #354f7c; outline-offset: 3px; }
+    p { margin: 0; color: #8b302c; }
+    p:empty { display: none; }
+  </style>
+</head>
+<body>
+  <form id="login">
+    <h1>Введите пароль</h1>
+    <label>Пароль<input id="password" type="text" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" required autofocus></label>
+    <p id="message" role="alert"></p>
+    <button type="submit">Открыть сайт</button>
+  </form>
+  <noscript>Для просмотра включите JavaScript.</noscript>
+  <script>
+    "use strict";
+    const SALT = Uint8Array.from(atob("OfwsnM7Kc57UNETRaEv0Mw=="), c => c.charCodeAt(0));
+    const STORE = "preview-d424297b31";
+    const form = document.querySelector("#login");
+    const field = document.querySelector("#password");
+    const button = form.querySelector("button");
+    const message = document.querySelector("#message");
+    const sealed = fetch("site.bin?v=d424297b31").then(r => { if (!r.ok) throw new Error("load"); return r.arrayBuffer(); });
+    sealed.catch(() => {});
+
+    async function makeKey(password) {
+      const base = await crypto.subtle.importKey("raw", new TextEncoder().encode(password), "PBKDF2", false, ["deriveBits"]);
+      return new Uint8Array(await crypto.subtle.deriveBits({ name: "PBKDF2", hash: "SHA-256", salt: SALT, iterations: 600000 }, base, 256));
+    }
+
+    async function open(raw) {
+      const data = await sealed;
+      const key = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["decrypt"]);
+      const plain = await crypto.subtle.decrypt({ name: "AES-GCM", iv: data.slice(0, 12) }, key, data.slice(12));
+      const size = new DataView(plain).getUint32(0);
+      const index = JSON.parse(new TextDecoder().decode(new Uint8Array(plain, 4, size)));
+      const links = {};
+      for (const [name, type, start, length] of index.files) {
+        links[name] = URL.createObjectURL(new Blob([new Uint8Array(plain, 4 + size + start, length)], { type }));
+      }
+      const wire = text => text.replace(/assets\/[\w.-]+/g, name => links[name]);
+      let main = wire(index.html["index.html"]);
+      for (const name of ["privacy.html", "consent.html"]) {
+        const url = URL.createObjectURL(new Blob([wire(index.html[name])], { type: "text/html;charset=utf-8" }));
+        main = main.replaceAll('href="' + name + '"', 'href="' + url + '"');
+      }
+      try { sessionStorage.setItem(STORE, btoa(String.fromCharCode(...raw))); } catch {}
+      document.open();
+      document.write(main);
+      document.close();
+    }
+
+    form.addEventListener("submit", async event => {
+      event.preventDefault();
+      message.textContent = "";
+      button.disabled = true;
+      button.textContent = "Открываем…";
+      try {
+        await open(await makeKey(field.value.replace(/[\s-]/g, "").toLowerCase()));
+      } catch (error) {
+        message.textContent = error.name === "OperationError" ? "Пароль не подошёл." : "Не удалось загрузить сайт. Обновите страницу.";
+        button.disabled = false;
+        button.textContent = "Открыть сайт";
+        field.select();
+      }
+    });
+
+    let saved = null;
+    try { saved = sessionStorage.getItem(STORE); } catch {}
+    if (saved) open(Uint8Array.from(atob(saved), c => c.charCodeAt(0))).catch(() => sessionStorage.removeItem(STORE));
+  </script>
+</body>
+</html>
